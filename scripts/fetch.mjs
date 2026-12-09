@@ -13,11 +13,12 @@
 // Utan antal hämtas resten av läsåret.
 // Miljövariabler (valfria): SKOLA24_HOST, SKOLA24_UNIT, WEEKS_AHEAD, CONCURRENCY
 
-import { mkdir, writeFile, readdir, unlink } from 'node:fs/promises';
+import { mkdir, writeFile, readFile, readdir, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSubjectLookup } from './subjects.mjs';
 import { loadStaff, STAFF_URL } from './staff.mjs';
+import { buildDays, SLOT_START, SLOT_MINUTES, SLOT_COUNT } from './api.mjs';
 
 const HOST = process.env.SKOLA24_HOST || 'varnamo.skola24.se';
 const UNIT_NAME = process.env.SKOLA24_UNIT || 'Finnvedens gymnasium';
@@ -29,6 +30,7 @@ const API = 'https://web.skola24.se/api';
 const X_SCOPE = '8a22163c-8662-4535-9050-bc5e1923df48';
 
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site', 'data');
+const API_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site', 'api', 'v1');
 
 // Selektionstyper i Skola24:s render-API.
 const TYPE = { class: 0, course: 1, room: 3, signature: 4 };
@@ -86,6 +88,7 @@ function mondayOf(year, week) {
 }
 
 const pad = (n) => String(n).padStart(2, '0');
+const fromMinutes = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 const weekId = ({ year, week }) => `${year}-W${pad(week)}`;
 
 async function main() {
@@ -231,6 +234,7 @@ async function main() {
 
   await mkdir(OUT_DIR, { recursive: true });
   const written = [];
+  const fetched = []; // { wk, teachers, roomData } för API-filerna
   const failures = { teacher: 0, room: 0 };
 
   for (const wk of weeks) {
@@ -304,6 +308,8 @@ async function main() {
     await writeFile(join(OUT_DIR, `salar-${wk.id}.json`),
       JSON.stringify({ week: wk.week, year: wk.year, monday: wk.monday, rooms: sortObj(roomData) }));
 
+    fetched.push({ wk, teachers, roomData });
+
     const withWork = Object.values(teachers).filter((t) => t.w.length).length;
     const lessons = Object.values(teachers).reduce((n, t) => n + t.l.length, 0);
     const bookings = Object.values(roomData).reduce((n, l) => n + l.length, 0);
@@ -318,20 +324,53 @@ async function main() {
     if (/^(salar-)?\d{4}-W\d{2}\.json$/.test(f) && !keep.has(f)) await unlink(join(OUT_DIR, f));
   }
 
+  const updated = new Date().toISOString();
+  const names = Object.fromEntries(staff.filter((t) => t.name).map((t) => [t.sig, t.name]));
+  // Ämnen per lärare, flest lektioner först.
+  const subjects = Object.fromEntries([...subjectCount.keys()].sort().map((sig) => [
+    sig, [...subjectCount.get(sig)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv')).map(([n]) => n),
+  ]));
+  const roomNames = roomList.map((r) => r.name);
+  // Salar som är bortvalda som förval på salsidan.
+  const excludedRooms = new Set((await readFile(join(OUT_DIR, '..', 'salar-exkludera.txt'), 'utf8').catch(() => ''))
+    .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')));
+
+  // ---- API-filer för Power Automate (en per skoldag) ----
+  for (const sub of ['larare', 'salar']) await mkdir(join(API_DIR, sub), { recursive: true });
+  const dates = [];
+  for (const { wk, teachers, roomData } of fetched) {
+    for (const day of buildDays({ wk, teacherData: teachers, roomData, signatures, names, subjects, rooms: roomNames, excludedRooms, updated })) {
+      await writeFile(join(API_DIR, 'larare', `${day.date}.json`), JSON.stringify(day.teachers));
+      await writeFile(join(API_DIR, 'salar', `${day.date}.json`), JSON.stringify(day.rooms));
+      dates.push(day.date);
+    }
+  }
+  const keepDates = new Set(dates.map((d) => `${d}.json`));
+  for (const sub of ['larare', 'salar']) {
+    for (const f of await readdir(join(API_DIR, sub))) {
+      if (/^\d{4}-\d{2}-\d{2}\.json$/.test(f) && !keepDates.has(f)) await unlink(join(API_DIR, sub, f));
+    }
+  }
+  await writeFile(join(API_DIR, 'index.json'), JSON.stringify({
+    skola: unit.unitId, uppdaterad: updated,
+    beskrivning: 'Lärarnas och salarnas scheman per skoldag. Se docs/power-automate.md i repot.',
+    larare: 'larare/{datum}.json', salar: 'salar/{datum}.json',
+    tidStart: fromMinutes(SLOT_START), minuterPerTecken: SLOT_MINUTES, antalTecken: SLOT_COUNT,
+    datum: dates,
+  }, null, 2));
+  console.log(`API: ${dates.length} dagar i site/api/v1/`);
+
   await writeFile(
     join(OUT_DIR, 'index.json'),
     JSON.stringify({
-      school: unit.unitId, host: HOST, updated: new Date().toISOString(),
+      school: unit.unitId, host: HOST, updated,
       staffSource, staffUrl: staffSource === 'webbplats' ? STAFF_URL : null,
       weeks: written,
       teachers: signatures,
-      names: Object.fromEntries(staff.filter((t) => t.name).map((t) => [t.sig, t.name])),
+      names,
       withoutSignature,
-      // Ämnen per lärare, flest lektioner först.
-      subjects: Object.fromEntries([...subjectCount.keys()].sort().map((sig) => [
-        sig, [...subjectCount.get(sig)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv')).map(([n]) => n),
-      ])),
-      rooms: roomList.map((r) => r.name),
+      subjects,
+      rooms: roomNames,
     }, null, 2),
   );
   console.log(`Klart. ${failures.teacher + failures.room} misslyckade anrop totalt.`);

@@ -61,6 +61,19 @@ exakt som i Skola24. Filen går att redigera direkt på GitHub, och ändringen s
 nästa publicering. Under **Inställningar** på salsidan kan var och en dessutom välja bort
 fler salar, eller ta tillbaka förvalda. Det sparas bara i den egna webbläsaren.
 
+## API för Power Automate och Power Apps
+
+Datan finns också som JSON-filer, en per skoldag, för till exempel ett flöde i Power
+Automate:
+
+- `https://fjellandermedia.github.io/schema/api/v1/larare/ÅÅÅÅ-MM-DD.json`
+- `https://fjellandermedia.github.io/schema/api/v1/salar/ÅÅÅÅ-MM-DD.json`
+- `https://fjellandermedia.github.io/schema/api/v1/index.json` (vilka datum som finns)
+
+Varje lärare och sal har fältet `tider`, där varje tecken står för fem minuter. Det gör det
+lätt att filtrera på ett tidsintervall. Hur filerna ser ut, och färdiga flöden och formler
+för Power Apps, beskrivs i [docs/power-automate.md](docs/power-automate.md).
+
 ## Begränsningar
 
 - Bara innevarande läsår kan visas. Skola24 publicerar nästa läsår först när det närmar sig,
