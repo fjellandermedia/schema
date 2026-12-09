@@ -19,7 +19,6 @@ Lärarfilen har en lista `larare` med en post per lärare:
 ```json
 {
   "signatur": "Fg",
-  "namn": "Gabriel Fjellander",
   "amnen": "Matematik, Svenska",
   "arbetstidISkola24": true,
   "arbetstid": [{ "fran": "07:45", "till": "11:30" }, { "fran": "12:00", "till": "14:30" }],
@@ -125,7 +124,6 @@ fliken **Uttryck** (Expression), inte som vanlig text.
    | Nyckel | Uttryck |
    |---|---|
    | `signatur` | `item()?['signatur']` |
-   | `namn` | `item()?['namn']` |
    | `amnen` | `item()?['amnen']` |
    | `kategori` | `if(contains(substring(item()?['tider'], outputs('Start'), outputs('Langd')), 'U'), 'Uppskattad arbetstid', 'I tjänst enligt Skola24')` |
    | `ledigFran` | se nedan |
@@ -153,7 +151,7 @@ fliken **Uttryck** (Expression), inte som vanlig text.
 Svaret blir en JSON-text som till exempel ser ut så här:
 
 ```json
-[{"signatur":"Fg","namn":"Gabriel Fjellander","amnen":"Matematik, Svenska","kategori":"I tjänst enligt Skola24","ledigFran":"07:45","ledigTill":"10:15"}]
+[{"signatur":"Fg","amnen":"Matematik, Svenska","kategori":"I tjänst enligt Skola24","ledigFran":"07:45","ledigTill":"10:15"}]
 ```
 
 Tiderna måste ligga mellan 06:00 och 20:00, och sluttiden måste vara senare än
@@ -192,7 +190,6 @@ ClearCollect(colLediga,
     ForAll(Table(ParseJSON(varSvar)),
         {
             Signatur: Text(ThisRecord.Value.signatur),
-            Namn: Text(ThisRecord.Value.namn),
             Amnen: Text(ThisRecord.Value.amnen),
             Kategori: Text(ThisRecord.Value.kategori),
             LedigFran: Text(ThisRecord.Value.ledigFran),
@@ -207,7 +204,7 @@ formler, i stället för `,` och `;`:
 
 ```
 Set(varSvar; LedigaLarare.Run(Text(dpDatum.SelectedDate; "yyyy-mm-dd"); txtFran.Text; txtTill.Text).svar);;
-ClearCollect(colLediga; ForAll(Table(ParseJSON(varSvar)); { Signatur: Text(ThisRecord.Value.signatur); Namn: Text(ThisRecord.Value.namn); Amnen: Text(ThisRecord.Value.amnen); Kategori: Text(ThisRecord.Value.kategori); LedigFran: Text(ThisRecord.Value.ledigFran); LedigTill: Text(ThisRecord.Value.ledigTill) }))
+ClearCollect(colLediga; ForAll(Table(ParseJSON(varSvar)); { Signatur: Text(ThisRecord.Value.signatur); Amnen: Text(ThisRecord.Value.amnen); Kategori: Text(ThisRecord.Value.kategori); LedigFran: Text(ThisRecord.Value.ledigFran); LedigTill: Text(ThisRecord.Value.ledigTill) }))
 ```
 
 Visa sedan `colLediga` i ett galleri, till exempel med

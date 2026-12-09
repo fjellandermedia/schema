@@ -10,7 +10,7 @@ med schemadata från Skola24.
 
 - `scripts/fetch.mjs` hämtar schemat från Skola24:s API, med samma anrop som Skola24:s egen
   webbvisare gör, och sparar det per vecka i `site/data/`.
-  1. Lärarna, med signatur och namn, läses från
+  1. Lärarnas signaturer läses från
      [lärarsidan på skolans webbplats](https://www.figy.se/finnvedensgymnasium/kontaktaoss/larare.4.1ed72c1016edb76bccd5f82.html).
      Bara de lärarna visas. Listan läses av varje natt, så nya lärare kommer med automatiskt
      när de läggs in där. En lärare utan signatur på webbplatsen kan inte visas. Går
@@ -48,8 +48,9 @@ en standardarbetstid som ställs in under **Inställningar** (förvalt 08:00–1
 APL räknas som upptagen tid, precis som lektioner och möten. Det går att stänga av under
 **Inställningar**.
 
-Namnen kommer från skolans webbplats. Under **Inställningar** kan man lägga till eller
-ändra namn (`Hgi Ingela Hägg`, en per rad). Det sparas bara i den egna webbläsaren.
+Lärarnas namn publiceras inte, varken på sidan eller i API:t. Under **Inställningar** kan
+var och en lägga in namn själv (`Fg Förnamn Efternamn`, en per rad). De sparas bara i den
+egna webbläsaren.
 
 ## Salsidan
 

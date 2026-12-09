@@ -325,7 +325,6 @@ async function main() {
   }
 
   const updated = new Date().toISOString();
-  const names = Object.fromEntries(staff.filter((t) => t.name).map((t) => [t.sig, t.name]));
   // Ämnen per lärare, flest lektioner först.
   const subjects = Object.fromEntries([...subjectCount.keys()].sort().map((sig) => [
     sig, [...subjectCount.get(sig)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv')).map(([n]) => n),
@@ -339,7 +338,7 @@ async function main() {
   for (const sub of ['larare', 'salar']) await mkdir(join(API_DIR, sub), { recursive: true });
   const dates = [];
   for (const { wk, teachers, roomData } of fetched) {
-    for (const day of buildDays({ wk, teacherData: teachers, roomData, signatures, names, subjects, rooms: roomNames, excludedRooms, updated })) {
+    for (const day of buildDays({ wk, teacherData: teachers, roomData, signatures, subjects, rooms: roomNames, excludedRooms, updated })) {
       await writeFile(join(API_DIR, 'larare', `${day.date}.json`), JSON.stringify(day.teachers));
       await writeFile(join(API_DIR, 'salar', `${day.date}.json`), JSON.stringify(day.rooms));
       dates.push(day.date);
@@ -367,8 +366,8 @@ async function main() {
       staffSource, staffUrl: staffSource === 'webbplats' ? STAFF_URL : null,
       weeks: written,
       teachers: signatures,
-      names,
-      withoutSignature,
+      // Inga namn publiceras, bara hur många lärare på webbplatsen som saknar signatur.
+      withoutSignature: withoutSignature.length,
       subjects,
       rooms: roomNames,
     }, null, 2),

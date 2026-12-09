@@ -9,9 +9,9 @@ function isApl(lesson) {
   return /^APL/i.test(lesson.c) || /\/APL/i.test(lesson.g);
 }
 
-// Namn från skolans webbplats, med egna tillägg och ändringar ovanpå.
+// Namn publiceras inte; var och en kan lägga in egna, som bara sparas i webbläsaren.
 function teacherNames() {
-  const map = new Map(Object.entries(index?.names || {}));
+  const map = new Map();
   const bySig = new Map([...(index?.teachers || [])].map((s) => [s.toLowerCase(), s]));
   for (const line of settings.names.split('\n')) {
     const m = line.trim().match(/^(\S+)[\s,;:\-–]+(.+)$/);
@@ -224,8 +224,9 @@ async function render() {
   index = await startPage(render);
   if (!index) return;
   if (index.staffSource === 'webbplats') {
-    $('staffInfo').innerHTML = `Lärarna och deras namn hämtas från <a href="${esc(index.staffUrl)}">skolans webbplats</a> varje natt.`
-      + (index.withoutSignature?.length ? ` Saknar signatur där och kan därför inte visas: ${esc(index.withoutSignature.join(', '))}.` : '');
+    const missing = Number(index.withoutSignature) || 0;
+    $('staffInfo').innerHTML = `Vilka lärare som visas avgörs av <a href="${esc(index.staffUrl)}">skolans webbplats</a>, som läses av varje natt.`
+      + (missing ? ` ${missing} lärare saknar signatur där och kan därför inte visas.` : '');
   }
   render();
 })();

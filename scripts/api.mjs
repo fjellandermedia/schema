@@ -89,7 +89,7 @@ function header(date, wk, day, updated, legend) {
 }
 
 // Returnerar [{ date, teachers, rooms }] för måndag–fredag i veckan.
-export function buildDays({ wk, teacherData, roomData, signatures, names, subjects, rooms, excludedRooms, updated }) {
+export function buildDays({ wk, teacherData, roomData, signatures, subjects, rooms, excludedRooms, updated }) {
   const out = [];
   for (let day = 1; day <= 5; day++) {
     const date = addDays(wk.monday, day - 1);
@@ -101,7 +101,6 @@ export function buildDays({ wk, teacherData, roomData, signatures, names, subjec
       const tider = teacherSlots(lessons, work, t.w.length > 0);
       return {
         signatur: sig,
-        namn: names[sig] || '',
         amnen: (subjects[sig] || []).join(', '),
         arbetstidISkola24: t.w.length > 0,
         arbetstid: work.map(([, s, e]) => ({ fran: s, till: e })),
