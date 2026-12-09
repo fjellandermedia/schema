@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lektionsfria lärare – Finnvedens gymnasium</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Lektionsfria lärare</h1>
+    <p id="meta" class="muted">Laddar schemadata…</p>
+  </header>
+
+  <main>
+    <form id="query" class="card" autocomplete="off">
+      <label>Datum
+        <input type="date" id="date" required>
+      </label>
+      <label>Från
+        <input type="time" id="from" step="300" required>
+      </label>
+      <label>Till
+        <input type="time" id="to" step="300" required>
+      </label>
+      <label class="grow">Filtrera
+        <input type="search" id="filter" placeholder="Signatur eller namn">
+      </label>
+    </form>
+
+    <details class="card settings">
+      <summary>Inställningar</summary>
+      <div class="settings-grid">
+        <fieldset>
+          <legend>Arbetstid</legend>
+          <p class="muted small">Lärare räknas som på jobbet inom detta tidsfönster de dagar de har lektioner.
+            Fönstret utökas automatiskt om läraren har lektioner tidigare eller senare.</p>
+          <div class="row">
+            <label>Från <input type="time" id="workFrom" step="300"></label>
+            <label>Till <input type="time" id="workTo" step="300"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>APL</legend>
+          <label class="check"><input type="checkbox" id="aplBusy">
+            Räkna APL-pass som upptagen tid</label>
+          <p class="muted small">APL ligger ofta i schemat hela dagen fast läraren inte undervisar.
+            Som standard räknas det därför inte som lektion.</p>
+        </fieldset>
+        <fieldset class="wide">
+          <legend>Namn på lärare</legend>
+          <p class="muted small">Skola24 visar bara signaturer. Skriv en lärare per rad, t.ex.
+            <code>Hgi Hanna Gidlund</code>. Sparas bara i din webbläsare.</p>
+          <textarea id="names" rows="6" spellcheck="false"></textarea>
+        </fieldset>
+      </div>
+    </details>
+
+    <div id="notice" class="notice" hidden></div>
+    <section id="results"></section>
+  </main>
+
+  <footer class="muted small">
+    Lärarnas lektioner är hopsatta från klass-, sal- och kursscheman i Skola24. Möten och annat som bara
+    finns i lärarnas egna scheman syns inte.
+  </footer>
+
+  <div id="tooltip" role="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

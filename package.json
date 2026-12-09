@@ -1,0 +1,11 @@
+{
+  "name": "schema",
+  "private": true,
+  "description": "Visar vilka lärare på Finnvedens gymnasium som är lektionsfria vid en viss tid, med schemadata från Skola24.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "fetch": "node scripts/fetch.mjs",
+    "serve": "python3 -m http.server 8000 --directory site"
+  }
+}

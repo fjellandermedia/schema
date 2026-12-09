@@ -1,0 +1,3 @@
+# Schemadata hämtas av GitHub Actions vid varje publicering.
+site/data/
+node_modules/
