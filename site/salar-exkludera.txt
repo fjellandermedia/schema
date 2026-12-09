@@ -1,4 +1,36 @@
 # Salar som inte visas på salsidan, för alla. En sal per rad, skriven exakt som i Skola24.
 # Rader som börjar med # är kommentarer. Var och en kan dessutom lägga till eller ta bort
 # salar för sig själv under Inställningar på salsidan.
--
+A016
+A017A
+A017B
+A018A
+A018B
+A032
+A033
+A053
+A056
+A185
+A247
+A1025
+A1032
+A1037
+Bygg
+Expo
+Fordon
+In-lokal
+Industri
+K237
+K318
+T129
+T153
+T178
+T179
+T183
+T184
+T303
+T311
+Tinas Ö
+Tk
+A1034
+Åkanten
