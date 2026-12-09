@@ -187,16 +187,37 @@ fieldset p { margin: 0 0 8px; }
   .scale { margin-left: 0; }
 }
 
-nav { display: flex; gap: 4px; margin-bottom: 12px; }
-nav a {
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  color: var(--text);
-  text-decoration: none;
-  background: var(--card);
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 4px;
 }
-nav a[aria-current="page"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.title-row h1 { margin: 0; }
+
+/* Segmenterad knapp för att byta mellan lärare och salar. */
+.switch {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--line);
+}
+.switch a {
+  padding: 6px 18px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+.switch a:hover { color: var(--text); }
+.switch a[aria-current="page"] {
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
 a { color: var(--accent); }
 
 .room-grid {

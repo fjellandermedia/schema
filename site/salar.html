@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lediga salar – Finnvedens gymnasium</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=dev">
 </head>
 <body>
   <header>
-    <nav><a href="index.html">Lärare</a><a href="salar.html" aria-current="page">Salar</a></nav>
-    <h1>Lediga salar</h1>
+    <div class="title-row">
+      <h1>Lediga salar</h1>
+      <nav class="switch" aria-label="Välj vy">
+        <a href="index.html">Lärare</a>
+        <a href="salar.html" aria-current="page">Salar</a>
+      </nav>
+    </div>
     <p id="meta" class="muted">Laddar schemadata…</p>
   </header>
 
@@ -55,7 +60,7 @@
   </footer>
 
   <div id="tooltip" role="tooltip" hidden></div>
-  <script src="common.js"></script>
-  <script src="salar.js"></script>
+  <script src="common.js?v=dev"></script>
+  <script src="salar.js?v=dev"></script>
 </body>
 </html>

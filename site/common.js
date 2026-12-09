@@ -65,7 +65,7 @@ function writeHash() {
 
 // Behåll datum och tid när man byter sida.
 function linkNav() {
-  document.querySelectorAll('nav a').forEach((a) => {
+  document.querySelectorAll('nav.switch a').forEach((a) => {
     a.addEventListener('click', () => { a.href = a.getAttribute('href').split('#')[0] + location.hash; });
   });
 }

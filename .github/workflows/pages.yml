@@ -31,6 +31,8 @@ jobs:
           node-version: 22
       - name: Hämta schema från Skola24
         run: node scripts/fetch.mjs "${{ github.event.inputs.weeks_ahead }}"
+      - name: Sätt versionsnummer på skript och stilmall
+        run: sed -i "s/?v=dev/?v=${GITHUB_SHA::7}/g" site/*.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
