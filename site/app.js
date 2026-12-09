@@ -119,52 +119,74 @@ function loadWeek(id) {
 
 // ---------- Logik ----------
 
+// Slå ihop arbetstidsblock som ligger kant i kant.
+function mergeBlocks(blocks) {
+  const out = [];
+  for (const b of [...blocks].sort((a, b) => a.sm - b.sm)) {
+    const last = out[out.length - 1];
+    if (last && b.sm <= last.em) last.em = Math.max(last.em, b.em);
+    else out.push({ ...b });
+  }
+  return out;
+}
+
 function classify(week, day, qFrom, qTo) {
   const { workFrom, workTo, aplBusy } = state.settings;
   const wFrom = toMin(workFrom), wTo = toMin(workTo);
-  const perTeacher = new Map([...(state.index.teachers || []), ...week.teachers].map((t) => [t, []]));
-  for (const l of week.lessons) {
-    if (l.d !== day) continue;
-    for (const t of l.t) {
-      if (!perTeacher.has(t)) perTeacher.set(t, []);
-      perTeacher.get(t).push({ ...l, sm: toMin(l.s), em: toMin(l.e), apl: isApl(l) });
-    }
-  }
+  const sigs = new Set([...(state.index.teachers || []), ...Object.keys(week.teachers)]);
 
-  const groups = { between: [], edge: [], busy: [], offwork: [], none: [] };
-  for (const [sig, lessons] of perTeacher) {
-    lessons.sort((a, b) => a.sm - b.sm);
+  const groups = { free: [], guess: [], partial: [], busy: [], off: [], unknown: [] };
+  for (const sig of sigs) {
+    const t = week.teachers[sig] || { w: [], l: [] };
+    const lessons = t.l.filter((l) => l.d === day)
+      .map((l) => ({ ...l, sm: toMin(l.s), em: toMin(l.e), apl: isApl(l) }));
+    const work = mergeBlocks(t.w.filter((w) => w[0] === day).map(([, s, e]) => ({ s, e, sm: toMin(s), em: toMin(e) })));
+    const hasWorktime = t.w.length > 0;
     const busy = lessons.filter((l) => aplBusy || !l.apl);
-    const entry = { sig, lessons };
+    const entry = { sig, lessons, work, hasWorktime };
+
     const now = busy.filter((l) => l.sm < qTo && l.em > qFrom);
     if (now.length) {
       entry.now = now;
       groups.busy.push(entry);
       continue;
     }
-    if (!busy.length) {
-      entry.onlyApl = lessons.length > 0;
-      groups.none.push(entry);
-      continue;
-    }
+
     const before = busy.filter((l) => l.em <= qFrom).reduce((a, l) => (!a || l.em > a.em ? l : a), null);
     const after = busy.filter((l) => l.sm >= qTo).reduce((a, l) => (!a || l.sm < a.sm ? l : a), null);
     entry.before = before;
     entry.after = after;
-    entry.freeFrom = before ? before.em : null;
-    entry.freeTo = after ? after.sm : null;
-    if (before && after) {
-      groups.between.push(entry);
-    } else {
-      const dayStart = Math.min(wFrom, busy[0].sm);
-      const dayEnd = Math.max(wTo, Math.max(...busy.map((l) => l.em)));
-      if (qFrom >= dayStart && qTo <= dayEnd) {
-        entry.freeFrom ??= dayStart;
-        entry.freeTo ??= dayEnd;
-        groups.edge.push(entry);
+
+    if (hasWorktime) {
+      // Arbetstiden finns i Skola24: använd den.
+      const covered = work.reduce((n, b) => n + Math.max(0, Math.min(b.em, qTo) - Math.max(b.sm, qFrom)), 0);
+      if (covered >= qTo - qFrom) {
+        const block = work.find((b) => b.sm <= qFrom && b.em >= qTo);
+        entry.freeFrom = Math.max(block.sm, before ? before.em : 0);
+        entry.freeTo = Math.min(block.em, after ? after.sm : 24 * 60);
+        groups.free.push(entry);
+      } else if (covered > 0) {
+        groups.partial.push(entry);
       } else {
-        groups.offwork.push(entry);
+        groups.off.push(entry);
       }
+      continue;
+    }
+
+    // Ingen arbetstid i Skola24: uppskatta utifrån lektionerna och standardarbetstiden.
+    if (!busy.length) {
+      entry.onlyApl = lessons.length > 0;
+      groups.unknown.push(entry);
+      continue;
+    }
+    const dayStart = Math.min(wFrom, busy[0].sm);
+    const dayEnd = Math.max(wTo, Math.max(...busy.map((l) => l.em)));
+    if ((before && after) || (qFrom >= dayStart && qTo <= dayEnd)) {
+      entry.freeFrom = before ? before.em : dayStart;
+      entry.freeTo = after ? after.sm : dayEnd;
+      groups.guess.push(entry);
+    } else {
+      groups.off.push(entry);
     }
   }
   return groups;
@@ -178,46 +200,58 @@ function lessonLabel(l) {
 
 function timeline(entry, qFrom, qTo, range) {
   const [lo, hi] = range;
-  const pct = (m) => (((m - lo) / (hi - lo)) * 100).toFixed(2);
+  const pct = (m) => ((Math.min(Math.max(m, lo), hi) - lo) / (hi - lo)) * 100;
+  const pos = (a, b) => `left:${pct(a).toFixed(2)}%;width:${(pct(b) - pct(a)).toFixed(2)}%`;
   let html = `<div class="tl" aria-hidden="true">`;
-  html += `<div class="tl-q" style="left:${pct(qFrom)}%;width:${pct(qTo) - pct(qFrom)}%"></div>`;
+  for (const b of entry.work) {
+    html += `<div class="tl-w" data-tip="Arbetstid ${b.s}–${b.e}" style="${pos(b.sm, b.em)}"></div>`;
+  }
+  html += `<div class="tl-q" style="${pos(qFrom, qTo)}"></div>`;
   for (const l of entry.lessons) {
     const cls = l.apl && !state.settings.aplBusy ? 'tl-l apl' : 'tl-l';
     const tip = `${l.s}–${l.e} ${lessonLabel(l)}${l.apl ? ' (APL)' : ''}`;
-    html += `<div class="${cls}" data-tip="${esc(tip)}" style="left:${pct(l.sm)}%;width:${pct(l.em) - pct(l.sm)}%"></div>`;
+    html += `<div class="${cls}" data-tip="${esc(tip)}" style="${pos(l.sm, l.em)}"></div>`;
   }
   return html + '</div>';
 }
 
 function detailText(entry, kind) {
   const fmt = (l) => `${l.s}–${l.e} ${esc(l.c || '')}${l.r ? ` <span class="room">${esc(l.r)}</span>` : ''}`;
+  const workText = () => entry.work.length
+    ? `arbetstid ${entry.work.map((b) => `${b.s}–${b.e}`).join(', ')}`
+    : 'ingen arbetstid denna dag';
+  const around = () => [
+    entry.before ? `före: ${fmt(entry.before)}` : 'ingen lektion innan',
+    entry.after ? `efter: ${fmt(entry.after)}` : 'ingen lektion efter',
+  ];
   switch (kind) {
-    case 'between':
-    case 'edge': {
-      const parts = [];
-      parts.push(`Ledig <strong>${fromMin(entry.freeFrom)}–${fromMin(entry.freeTo)}</strong>`);
-      if (entry.before) parts.push(`före: ${fmt(entry.before)}`);
-      if (entry.after) parts.push(`efter: ${fmt(entry.after)}`);
-      if (!entry.before) parts.push('ingen lektion innan');
-      if (!entry.after) parts.push('ingen lektion efter');
-      return parts.join(' · ');
-    }
+    case 'free':
+      return [`Ledig <strong>${fromMin(entry.freeFrom)}–${fromMin(entry.freeTo)}</strong>`, ...around()].join(' · ');
+    case 'guess':
+      return [
+        `Ledig <strong>${fromMin(entry.freeFrom)}–${fromMin(entry.freeTo)}</strong>`,
+        entry.before && entry.after ? 'mellan två lektioner' : null,
+        ...around(),
+      ].filter(Boolean).join(' · ');
+    case 'partial':
+      return `Lektionsfri, men bara delvis i tjänst: ${workText()}`;
     case 'busy':
       return entry.now.map(fmt).join(' · ');
-    case 'offwork':
-      return 'Har lektioner denna dag men tiden ligger utanför arbetstiden';
-    case 'none':
+    case 'off':
+      return entry.hasWorktime ? `Inte i tjänst · ${workText()}` : 'Tiden ligger utanför standardarbetstiden';
+    case 'unknown':
       return entry.onlyApl ? 'Bara APL denna dag' : 'Inga lektioner denna dag';
   }
   return '';
 }
 
 const GROUPS = [
-  { key: 'between', title: 'Lediga mellan två lektioner', note: 'Har lektion både före och efter, så de är troligen på skolan.', open: true, tone: 'good' },
-  { key: 'edge', title: 'Lediga före första eller efter sista lektionen', note: 'Har lektioner denna dag och tiden ligger inom arbetstiden.', open: true, tone: 'ok' },
-  { key: 'busy', title: 'Har lektion', open: false, tone: 'busy' },
-  { key: 'offwork', title: 'Utanför arbetstid', open: false, tone: 'muted' },
-  { key: 'none', title: 'Inga lektioner denna dag', note: 'Kan vara lediga, i tjänst utan lektioner eller arbeta deltid.', open: false, tone: 'muted' },
+  { key: 'free', title: 'Lektionsfria och i tjänst', note: 'Enligt arbetstiden som är inlagd i Skola24.', open: true, tone: 'good' },
+  { key: 'guess', title: 'Lektionsfria – arbetstid saknas i Skola24', note: 'Uppskattat: har lektioner samma dag, och tiden ligger mellan två lektioner eller inom standardarbetstiden (se Inställningar).', open: true, tone: 'ok' },
+  { key: 'partial', title: 'Lektionsfria, men bara delvis i tjänst', open: false, tone: 'ok' },
+  { key: 'busy', title: 'Har lektion eller möte', open: false, tone: 'busy' },
+  { key: 'off', title: 'Inte i tjänst', open: false, tone: 'muted' },
+  { key: 'unknown', title: 'Arbetstid saknas och inga lektioner denna dag', open: false, tone: 'muted' },
 ];
 
 async function render() {
@@ -251,14 +285,17 @@ async function render() {
   const filter = $('filter').value.trim().toLowerCase();
   const matches = (sig) => !filter || sig.toLowerCase().includes(filter) || (names.get(sig) || '').toLowerCase().includes(filter);
 
-  const dayLessons = week.lessons.filter((l) => l.d === wk.dow);
-  if (!dayLessons.length) {
-    showNotice(`Inga lektioner alls i schemat ${DAYS[wk.dow]} ${date} – lov eller studiedag?`);
+  let lo = 480, hi = 990, any = false;
+  for (const t of Object.values(week.teachers)) {
+    for (const x of [...t.l.map((l) => [l.d, l.s, l.e]), ...t.w]) {
+      if (x[0] !== wk.dow) continue;
+      any = true;
+      lo = Math.min(lo, toMin(x[1]));
+      hi = Math.max(hi, toMin(x[2]));
+    }
   }
-  let lo = 480, hi = 990;
-  for (const l of dayLessons) {
-    lo = Math.min(lo, toMin(l.s));
-    hi = Math.max(hi, toMin(l.e));
+  if (!any) {
+    showNotice(`Inga lektioner eller arbetstider alls i schemat ${DAYS[wk.dow]} ${date} – lov eller studiedag?`);
   }
   lo = Math.min(lo, qFrom, toMin(state.settings.workFrom));
   hi = Math.max(hi, qTo, toMin(state.settings.workTo));

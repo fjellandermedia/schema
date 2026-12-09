@@ -1,8 +1,11 @@
 #!/usr/bin/env node
-// Hämtar schemat för en skola i Skola24 och sparar alla lektioner per vecka som JSON
-// i site/data/. Lärarnas egna scheman är inte publika för Finnvedens gymnasium, så
-// lärarnas lektioner byggs ihop från klass-, sal- och kursscheman (där lärarnas
-// signaturer står med på varje lektion).
+// Hämtar lärarnas scheman och arbetstider från Skola24 och sparar dem per vecka som
+// JSON i site/data/.
+//
+// 1. Skolan listar inte sina lärare, så signaturerna samlas först in från alla klass-,
+//    sal- och kursscheman (lärarnas signaturer står på varje lektion där).
+// 2. Varje lärares eget schema hämtas sedan med signaturen. Det innehåller alla
+//    lektioner och möten, och arbetstiden som egna block ("WorktimeLesson").
 //
 // Användning:  node scripts/fetch.mjs [antal veckor framåt]
 // Miljövariabler (valfria): SKOLA24_HOST, SKOLA24_UNIT, WEEKS_AHEAD, CONCURRENCY
@@ -22,7 +25,7 @@ const X_SCOPE = '8a22163c-8662-4535-9050-bc5e1923df48';
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'site', 'data');
 
 // Selektionstyper i Skola24:s render-API.
-const TYPE = { class: 0, course: 1, room: 3 };
+const TYPE = { class: 0, course: 1, room: 3, signature: 4 };
 
 async function post(path, body, tries = 4) {
   for (let i = 1; ; i++) {
@@ -98,113 +101,140 @@ async function main() {
   const rooms = new Set(sel.rooms.map((r) => r.name.trim()));
   const classes = new Set(sel.classes.map((c) => c.groupName.trim()));
   const courses = new Set(sel.courses.map((c) => c.id.trim()));
-  const targets = [
+  const sources = [
     ...sel.classes.map((c) => ({ type: 'class', id: c.groupGuid, name: c.groupName })),
     ...sel.rooms.map((r) => ({ type: 'room', id: r.eid, name: r.name })),
     ...sel.courses.map((c) => ({ type: 'course', id: c.eid, name: c.id })),
   ];
 
-  const renderKey = (await post('/get/timetable/render/key', '')).key;
+  // En renderingsnyckel slutar fungera efter ungefär en minut (svaren blir då tomma
+  // utan felmeddelande), så hämta en ny var 30:e sekund.
+  let keyPromise = null, keyTime = 0;
+  const renderKey = () => {
+    if (!keyPromise || Date.now() - keyTime > 30000) {
+      keyTime = Date.now();
+      keyPromise = post('/get/timetable/render/key', '').then((d) => d.key);
+      keyPromise.catch(() => { keyPromise = null; });
+    }
+    return keyPromise;
+  };
 
   const now = new Date();
   const weeks = [];
   for (let i = 0; i <= WEEKS_AHEAD; i++) {
-    weeks.push(isoWeek(new Date(now.getTime() + i * 7 * 86400000)));
+    const wk = isoWeek(new Date(now.getTime() + i * 7 * 86400000));
+    const monday = mondayOf(wk.year, wk.week);
+    const schoolYear = years.find((y) => y.from.slice(0, 10) <= monday && monday <= y.to.slice(0, 10)) || years[0];
+    weeks.push({ ...wk, id: weekId(wk), monday, schoolYear: schoolYear.guid });
   }
+
+  const render = async (wk, type, selection) => {
+    const data = await post('/render/timetable', {
+      renderKey: await renderKey(), host: HOST, unitGuid: unit.unitGuid, schoolYear: wk.schoolYear,
+      startDate: null, endDate: null, scheduleDay: 0, blackAndWhite: false,
+      width: 1200, height: 800, selectionType: TYPE[type], selection,
+      showHeader: false, periodText: '', week: wk.week, year: wk.year,
+      privateFreeTextMode: false, privateSelectionMode: null, customerKey: '',
+    });
+    return data;
+  };
+
+  // ---- 1. Samla in lärarsignaturer ur klass-, sal- och kursscheman ----
+  // Signaturen står på plats 1 i alla tre schematyperna. Behåll det som ser ut som
+  // en signatur och inte är en sal, klass, kurs eller grupp. Två veckor med lektioner
+  // räcker för att få med i stort sett alla lärare.
+  const SIG = /^[A-ZÅÄÖ][A-Za-zÅÄÖåäöéü]{1,3}$/;
+  const isOther = (tok) => rooms.has(tok) || classes.has(tok) || courses.has(tok) || tok.includes('/');
+  const signatures = new Set();
+  let harvested = 0;
+  for (const wk of weeks) {
+    if (harvested >= 2) break;
+    const t0 = Date.now();
+    let failed = 0, lessons = 0;
+    await pool(sources, CONCURRENCY, async (src) => {
+      try {
+        const data = await render(wk, src.type, src.id);
+        for (const l of data.lessonInfo || []) {
+          lessons++;
+          for (const tok of ((l.texts || [])[1] || '').split(/[,\s]+/)) {
+            if (tok && SIG.test(tok) && !isOther(tok)) signatures.add(tok);
+          }
+        }
+      } catch (err) {
+        failed++;
+        console.warn(`  ! ${src.type} ${src.name}: ${err.message}`);
+      }
+    });
+    if (failed > sources.length * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${sources.length})`);
+    if (lessons > 0) harvested++;
+    console.log(`Signaturer från ${wk.id}: ${signatures.size} st (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  }
+  if (signatures.size === 0) throw new Error('Hittade inga lärarsignaturer');
+
+  // Skola24:s webbklient krypterar signaturen innan den skickas; gör likadant.
+  const encrypted = new Map();
+  await pool([...signatures], CONCURRENCY, async (sig) => {
+    encrypted.set(sig, (await post('/encrypt/signature', { signature: sig })).signature);
+  });
+
+  // ---- 2. Hämta varje lärares eget schema, vecka för vecka ----
+  const classify = (texts) => {
+    const c = [], g = [], r = [];
+    for (const raw of texts || []) {
+      const text = (raw || '').trim();
+      if (!text) continue;
+      const toks = text.split(/[,\s]+/).filter(Boolean);
+      if (toks.every((x) => rooms.has(x))) r.push(text);
+      else if (text.includes('/') || toks.every((x) => classes.has(x))) g.push(text);
+      else c.push(text);
+    }
+    return { c: c.join(', '), g: g.join(', '), r: r.join(', ') };
+  };
 
   await mkdir(OUT_DIR, { recursive: true });
   const written = [];
   const allTeachers = new Set();
 
   for (const wk of weeks) {
-    const monday = mondayOf(wk.year, wk.week);
-    const schoolYear = years.find((y) => y.from.slice(0, 10) <= monday && monday <= y.to.slice(0, 10)) || years[0];
     const t0 = Date.now();
     let failed = 0;
-
-    const rendered = await pool(targets, CONCURRENCY, async (t) => {
+    const teachers = {};
+    await pool([...signatures], CONCURRENCY, async (sig) => {
+      let data;
       try {
-        const data = await post('/render/timetable', {
-          renderKey, host: HOST, unitGuid: unit.unitGuid, schoolYear: schoolYear.guid,
-          startDate: null, endDate: null, scheduleDay: 0, blackAndWhite: false,
-          width: 1200, height: 800, selectionType: TYPE[t.type], selection: t.id,
-          showHeader: false, periodText: '', week: wk.week, year: wk.year,
-          privateFreeTextMode: false, privateSelectionMode: null, customerKey: '',
-        });
-        return { t, lessons: data.lessonInfo || [] };
+        data = await render(wk, 'signature', encrypted.get(sig));
       } catch (err) {
         failed++;
-        console.warn(`  ! ${t.type} ${t.name}: ${err.message}`);
-        return { t, lessons: [] };
+        console.warn(`  ! ${sig}: ${err.message}`);
+        return;
       }
+      const worktimeGuids = new Set();
+      for (const b of data.boxList || []) {
+        if (b.type === 'WorktimeLesson') (b.lessonGuids || []).forEach((g) => worktimeGuids.add(g));
+      }
+      const w = [], l = [];
+      for (const li of data.lessonInfo || []) {
+        const d = li.dayOfWeekNumber, s = li.timeStart.slice(0, 5), e = li.timeEnd.slice(0, 5);
+        if (worktimeGuids.has(li.guidId)) w.push([d, s, e]);
+        else l.push({ d, s, e, ...classify(li.texts) });
+      }
+      if (!w.length && !l.length) return;
+      w.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+      l.sort((a, b) => a.d - b.d || a.s.localeCompare(b.s));
+      teachers[sig] = { w, l };
     });
-    if (failed > targets.length * 0.1) {
-      throw new Error(`För många misslyckade anrop (${failed}/${targets.length}) för vecka ${weekId(wk)}`);
-    }
+    if (failed > signatures.size * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${signatures.size}) för ${wk.id}`);
 
-    // Samma lektion (guidId) syns i flera scheman; slå ihop dem.
-    const byGuid = new Map();
-    for (const { t, lessons } of rendered) {
-      for (const l of lessons) {
-        let e = byGuid.get(l.guidId);
-        if (!e) {
-          e = { day: l.dayOfWeekNumber, start: l.timeStart.slice(0, 5), end: l.timeEnd.slice(0, 5), texts: [], seenIn: new Set() };
-          byGuid.set(l.guidId, e);
-        }
-        e.seenIn.add(t.type);
-        e.texts.push({ type: t.type, texts: l.texts.map((s) => (s || '').trim()) });
-      }
-    }
-
-    // Pass 1: lärarsignaturer står på plats 1 i alla tre schematyperna. Samla de
-    // som ser ut som signaturer och inte är en sal, klass, kurs eller grupp.
-    const SIG = /^[A-ZÅÄÖ][A-Za-zÅÄÖåäöéü]{1,3}$/;
-    const isOther = (tok) => rooms.has(tok) || classes.has(tok) || courses.has(tok) || tok.includes('/');
-    const teachers = new Set();
-    for (const e of byGuid.values()) {
-      for (const { texts } of e.texts) {
-        for (const tok of (texts[1] || '').split(/[,\s]+/)) {
-          if (tok && SIG.test(tok) && !isOther(tok)) teachers.add(tok);
-        }
-      }
-    }
-
-    // Pass 2: plocka ut lärare, sal, grupp och kurs ur alla texter på lektionen.
-    const lessons = [];
-    for (const e of byGuid.values()) {
-      const t = new Set(), r = new Set(), g = new Set(), c = new Set(), other = new Set();
-      for (const { texts } of e.texts) {
-        for (const text of texts) {
-          if (!text) continue;
-          const toks = text.split(/[,\s]+/).filter(Boolean);
-          if (toks.every((x) => rooms.has(x))) { toks.forEach((x) => r.add(x)); continue; }
-          if (toks.every((x) => classes.has(x))) { toks.forEach((x) => g.add(x)); continue; }
-          if (text.includes('/')) { g.add(text); continue; }
-          if (courses.has(text)) { c.add(text); continue; }
-          const found = toks.filter((x) => teachers.has(x));
-          found.forEach((x) => t.add(x));
-          if (found.length === 0) other.add(text);
-        }
-      }
-      if (t.size === 0) continue; // lektioner utan lärare är ointressanta här
-      lessons.push({
-        d: e.day, s: e.start, e: e.end,
-        t: [...t].sort(),
-        c: [...c, ...other].join(', '),
-        g: [...g].join(', '),
-        r: [...r].join(', '),
-      });
-    }
-    teachers.forEach((t) => allTeachers.add(t));
-    lessons.sort((a, b) => a.d - b.d || a.s.localeCompare(b.s) || a.c.localeCompare(b.c));
-
-    const id = weekId(wk);
+    const sorted = Object.fromEntries(Object.keys(teachers).sort().map((k) => [k, teachers[k]]));
+    Object.keys(sorted).forEach((k) => allTeachers.add(k));
+    const withWork = Object.values(sorted).filter((t) => t.w.length).length;
+    const lessons = Object.values(sorted).reduce((n, t) => n + t.l.length, 0);
     await writeFile(
-      join(OUT_DIR, `${id}.json`),
-      JSON.stringify({ week: wk.week, year: wk.year, monday, teachers: [...teachers].sort(), lessons }),
+      join(OUT_DIR, `${wk.id}.json`),
+      JSON.stringify({ week: wk.week, year: wk.year, monday: wk.monday, teachers: sorted }),
     );
-    written.push({ id, week: wk.week, year: wk.year, monday, lessons: lessons.length, teachers: teachers.size });
-    console.log(`${id}: ${lessons.length} lektioner, ${teachers.size} lärare (${((Date.now() - t0) / 1000).toFixed(0)} s, ${failed} fel)`);
+    written.push({ id: wk.id, week: wk.week, year: wk.year, monday: wk.monday, teachers: Object.keys(sorted).length, withWorktime: withWork });
+    console.log(`${wk.id}: ${Object.keys(sorted).length} lärare, ${withWork} med arbetstid, ${lessons} lektioner (${((Date.now() - t0) / 1000).toFixed(0)} s, ${failed} fel)`);
   }
 
   // Ta bort veckor som inte längre hämtas (äldre än innevarande vecka).
@@ -217,7 +247,7 @@ async function main() {
     join(OUT_DIR, 'index.json'),
     JSON.stringify({
       school: unit.unitId, host: HOST, updated: new Date().toISOString(),
-      weeks: written, teachers: [...allTeachers].sort(),
+      weeks: written, teachers: [...new Set([...signatures, ...allTeachers])].sort(),
     }, null, 2),
   );
 }

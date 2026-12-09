@@ -5,11 +5,12 @@ lektionsfria då, med schemadata från Skola24.
 
 ## Så fungerar det
 
-- `scripts/fetch.mjs` hämtar schemat från Skola24:s API (samma anrop som Skola24:s egen
-  webbvisare gör) och sparar alla lektioner per vecka i `site/data/`.
-- Finnvedens gymnasium visar inte lärarnas egna scheman publikt. Skriptet bygger därför ihop
-  lärarnas scheman från alla klass-, sal- och kursscheman, där lärarnas signaturer står på
-  varje lektion.
+- `scripts/fetch.mjs` hämtar schemat från Skola24:s API, med samma anrop som Skola24:s egen
+  webbvisare gör, och sparar det per vecka i `site/data/`.
+  1. Skolan listar inte sina lärare. Därför samlas lärarnas signaturer först in från alla
+     klass-, sal- och kursscheman.
+  2. Sedan hämtas varje lärares eget schema med signaturen. Där finns alla lektioner och
+     möten (t.ex. "Gemensam tid") och lärarens **arbetstid**, alltså de grå fälten i Skola24.
 - `site/` är en statisk sida (HTML/CSS/JS, inget byggsteg) som läser JSON-filerna.
 - En GitHub Action (`.github/workflows/pages.yml`) hämtar innevarande vecka och fyra veckor
   framåt varje natt och vid varje push till `main`, och publicerar sidan på GitHub Pages.
@@ -21,17 +22,17 @@ För den valda tiden hamnar varje lärare i en av grupperna:
 
 | Grupp | Betyder |
 | --- | --- |
-| **Lediga mellan två lektioner** | Har lektion både före och efter samma dag, så de är troligen på skolan. |
-| **Lediga före första eller efter sista lektionen** | Har lektioner den dagen, och tiden ligger inom arbetstiden. |
-| Har lektion | Har en lektion som överlappar tiden. |
-| Utanför arbetstid | Har lektioner den dagen, men tiden ligger utanför arbetstiden. |
-| Inga lektioner denna dag | Går inte att avgöra om de arbetar (ledig dag, deltid, annan tjänst). |
+| **Lektionsfria och i tjänst** | Ingen lektion eller inget möte, och hela tiden ligger inom lärarens arbetstid i Skola24. |
+| **Lektionsfria – arbetstid saknas i Skola24** | Läraren har ingen arbetstid inlagd. Tiden ligger mellan två lektioner, eller inom standardarbetstiden en dag med lektioner. |
+| Lektionsfria, men bara delvis i tjänst | Tiden ligger delvis utanför arbetstiden (t.ex. över lunch). |
+| Har lektion eller möte | Något i lärarens schema överlappar tiden. |
+| Inte i tjänst | Tiden ligger utanför lärarens arbetstid. |
+| Arbetstid saknas och inga lektioner denna dag | Går inte att avgöra. |
 
-Skola24 vet inget om arbetstid, så den ställs in på sidan under **Inställningar**
-(standard 08:00–16:30). Har en lärare lektion tidigare eller senare än så räknas den
-lärarens arbetsdag från första lektionens start eller till sista lektionens slut.
+Ungefär två tredjedelar av lärarna har arbetstid inlagd i Skola24. För de övriga används
+en standardarbetstid som ställs in under **Inställningar** (förvalt 08:00–16:30).
 
-APL-pass ligger ofta i schemat hela dagen fast läraren inte undervisar, så de räknas
+APL-pass ligger ofta i schemat hela dagen fast läraren inte undervisar. De räknas därför
 inte som upptagen tid. Det går att ändra under **Inställningar**.
 
 Skola24 visar bara lärarnas signaturer. Under **Inställningar** kan man skriva in namn
@@ -39,9 +40,8 @@ Skola24 visar bara lärarnas signaturer. Under **Inställningar** kan man skriva
 
 ## Begränsningar
 
-- Bara det som står i klass-, sal- och kursscheman syns. Möten, konferenser och annat som
-  bara läggs i lärarens eget schema kommer inte med.
-- Lektioner utan lärarsignatur ignoreras.
+- En lärare som inte står på någon lektion i klass-, sal- eller kursschemana under de två
+  första veckorna med lektioner hittas inte.
 - Bara de veckor som hämtats kan visas (normalt innevarande + 4 veckor framåt).
 
 ## Köra lokalt

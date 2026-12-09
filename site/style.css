@@ -10,6 +10,7 @@
   --busy: #c0392b;
   --lesson: #5b6b8c;
   --query: rgba(36, 86, 200, 0.14);
+  --work: #dcdfe5;
   --radius: 10px;
   color-scheme: light dark;
 }
@@ -27,6 +28,7 @@
     --busy: #ef6b5e;
     --lesson: #8b9bbd;
     --query: rgba(122, 162, 255, 0.18);
+    --work: #353b47;
   }
 }
 
@@ -158,6 +160,7 @@ fieldset p { margin: 0 0 8px; }
   border: 1px solid var(--line);
   overflow: hidden;
 }
+.tl-w { position: absolute; top: 0; bottom: 0; background: var(--work); }
 .tl-q { position: absolute; top: 0; bottom: 0; background: var(--query); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); }
 .tl-l { position: absolute; top: 2px; bottom: 2px; background: var(--lesson); border-radius: 3px; opacity: 0.85; }
 .tl-l.apl { background: repeating-linear-gradient(45deg, var(--lesson) 0 4px, transparent 4px 8px); opacity: 0.6; }

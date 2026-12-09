@@ -32,9 +32,9 @@
       <summary>Inställningar</summary>
       <div class="settings-grid">
         <fieldset>
-          <legend>Arbetstid</legend>
-          <p class="muted small">Lärare räknas som på jobbet inom detta tidsfönster de dagar de har lektioner.
-            Fönstret utökas automatiskt om läraren har lektioner tidigare eller senare.</p>
+          <legend>Standardarbetstid</legend>
+          <p class="muted small">Används bara för lärare som saknar arbetstid i Skola24. De räknas som i tjänst
+            inom detta tidsfönster de dagar de har lektioner (utökat om de har lektion tidigare eller senare).</p>
           <div class="row">
             <label>Från <input type="time" id="workFrom" step="300"></label>
             <label>Till <input type="time" id="workTo" step="300"></label>
@@ -61,8 +61,8 @@
   </main>
 
   <footer class="muted small">
-    Lärarnas lektioner är hopsatta från klass-, sal- och kursscheman i Skola24. Möten och annat som bara
-    finns i lärarnas egna scheman syns inte.
+    Lektioner, möten och arbetstider kommer från lärarnas scheman i Skola24 (grå fält = arbetstid).
+    Lärare som inte har någon lektion i klass-, sal- eller kursscheman hittas inte.
   </footer>
 
   <div id="tooltip" role="tooltip" hidden></div>
