@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lediga salar – Finnvedens gymnasium</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <nav><a href="index.html">Lärare</a><a href="salar.html" aria-current="page">Salar</a></nav>
+    <h1>Lediga salar</h1>
+    <p id="meta" class="muted">Laddar schemadata…</p>
+  </header>
+
+  <main>
+    <form id="query" class="card" autocomplete="off">
+      <label>Datum
+        <input type="date" id="date" required>
+      </label>
+      <label>Från
+        <input type="time" id="from" step="300" required>
+      </label>
+      <label>Till
+        <input type="time" id="to" step="300" required>
+      </label>
+      <label class="grow">Filtrera
+        <input type="search" id="filter" placeholder="Salens namn, t.ex. T2">
+      </label>
+    </form>
+
+    <details class="card settings">
+      <summary>Inställningar</summary>
+      <div class="settings-grid">
+        <fieldset class="wide">
+          <legend>Salar som inte visas</legend>
+          <p class="muted small">Kryssade salar visas inte. Salar märkta <em>förval</em> är bortvalda för alla
+            (listan finns i <code>site/salar-exkludera.txt</code>). Dina ändringar sparas bara i din webbläsare.</p>
+          <div id="roomGrid" class="room-grid"></div>
+          <div class="room-actions">
+            <button type="button" id="resetRooms">Återställ till förval</button>
+            <span id="roomSummary" class="muted small"></span>
+          </div>
+        </fieldset>
+      </div>
+    </details>
+
+    <div id="notice" class="notice" hidden></div>
+    <section id="results"></section>
+  </main>
+
+  <footer class="muted small">
+    Bokningar kommer från salarnas scheman i Skola24. Även bokningar som "Bokad sal" och
+    "Tillfällig bokning" räknas som upptagen tid.
+  </footer>
+
+  <div id="tooltip" role="tooltip" hidden></div>
+  <script src="common.js"></script>
+  <script src="salar.js"></script>
+</body>
+</html>

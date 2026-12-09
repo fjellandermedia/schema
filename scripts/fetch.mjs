@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Hämtar lärarnas scheman och arbetstider från Skola24 och sparar dem per vecka som
-// JSON i site/data/.
+// Hämtar lärarnas och salarnas scheman från Skola24 och sparar dem per vecka som JSON
+// i site/data/.
 //
-// 1. Skolan listar inte sina lärare, så signaturerna samlas först in från alla klass-,
-//    sal- och kursscheman (lärarnas signaturer står på varje lektion där).
-// 2. Varje lärares eget schema hämtas sedan med signaturen. Det innehåller alla
-//    lektioner och möten, och arbetstiden som egna block ("WorktimeLesson").
-// 3. Lärarnas ämnen räknas fram ur kurskoderna med hjälp av Skolverkets API.
+// 1. Lärarna (signatur och namn) läses från skolans webbplats. Går det inte samlas
+//    signaturerna i stället in från alla klass-, sal- och kursscheman i Skola24.
+// 2. Varje lärares eget schema hämtas med signaturen. Det innehåller alla lektioner
+//    och möten, och arbetstiden som egna block ("WorktimeLesson").
+// 3. Varje sals schema hämtas.
+// 4. Lärarnas ämnen räknas fram ur kurskoderna med hjälp av Skolverkets API.
 //
 // Användning:  node scripts/fetch.mjs [antal veckor framåt]
 // Utan antal hämtas resten av läsåret.
@@ -16,6 +17,7 @@ import { mkdir, writeFile, readdir, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadSubjectLookup } from './subjects.mjs';
+import { loadStaff, STAFF_URL } from './staff.mjs';
 
 const HOST = process.env.SKOLA24_HOST || 'varnamo.skola24.se';
 const UNIT_NAME = process.env.SKOLA24_UNIT || 'Finnvedens gymnasium';
@@ -105,11 +107,9 @@ async function main() {
   const rooms = new Set(sel.rooms.map((r) => r.name.trim()));
   const classes = new Set(sel.classes.map((c) => c.groupName.trim()));
   const courses = new Set(sel.courses.map((c) => c.id.trim()));
-  const sources = [
-    ...sel.classes.map((c) => ({ type: 'class', id: c.groupGuid, name: c.groupName })),
-    ...sel.rooms.map((r) => ({ type: 'room', id: r.eid, name: r.name })),
-    ...sel.courses.map((c) => ({ type: 'course', id: c.eid, name: c.id })),
-  ];
+  const roomList = sel.rooms
+    .map((r) => ({ id: r.eid, name: r.name.trim() }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'sv', { numeric: true }));
 
   // En renderingsnyckel slutar fungera efter ungefär en minut (svaren blir då tomma
   // utan felmeddelande), så hämta en ny var 30:e sekund.
@@ -139,73 +139,68 @@ async function main() {
   }
   console.log(`Hämtar ${weeks.length} veckor: ${weeks[0].id} – ${weeks[weeks.length - 1].id}`);
 
-  const render = async (wk, type, selection) => {
-    const data = await post('/render/timetable', {
-      renderKey: await renderKey(), host: HOST, unitGuid: unit.unitGuid, schoolYear: wk.schoolYear,
-      startDate: null, endDate: null, scheduleDay: 0, blackAndWhite: false,
-      width: 1200, height: 800, selectionType: TYPE[type], selection,
-      showHeader: false, periodText: '', week: wk.week, year: wk.year,
-      privateFreeTextMode: false, privateSelectionMode: null, customerKey: '',
-    });
-    return data;
-  };
+  const render = async (wk, type, selection) => post('/render/timetable', {
+    renderKey: await renderKey(), host: HOST, unitGuid: unit.unitGuid, schoolYear: wk.schoolYear,
+    startDate: null, endDate: null, scheduleDay: 0, blackAndWhite: false,
+    width: 1200, height: 800, selectionType: TYPE[type], selection,
+    showHeader: false, periodText: '', week: wk.week, year: wk.year,
+    privateFreeTextMode: false, privateSelectionMode: null, customerKey: '',
+  });
 
-  // ---- 1. Samla in lärarsignaturer ur klass-, sal- och kursscheman ----
-  // Signaturen står på plats 1 i alla tre schematyperna. Behåll det som ser ut som
-  // en signatur och inte är en sal, klass, kurs eller grupp. Det tar en halv minut per
-  // vecka, så alla veckor gås inte igenom: de två första veckorna med lektioner och sedan
-  // var sjätte vecka (för att få med lärare som bara undervisar senare under läsåret).
   const SIG = /^[A-ZÅÄÖ][A-Za-zÅÄÖåäöéü]{1,3}$/;
   const isOther = (tok) => rooms.has(tok) || classes.has(tok) || courses.has(tok) || tok.includes('/');
-  const signatures = new Set();
-  let harvested = 0, lastHarvest = -Infinity;
-  for (const [i, wk] of weeks.entries()) {
-    if (harvested >= 2 && i - lastHarvest < 6) continue;
-    const t0 = Date.now();
-    let failed = 0, lessons = 0;
-    await pool(sources, CONCURRENCY, async (src) => {
-      try {
-        const data = await render(wk, src.type, src.id);
-        for (const l of data.lessonInfo || []) {
-          lessons++;
-          for (const tok of ((l.texts || [])[1] || '').split(/[,\s]+/)) {
-            if (tok && SIG.test(tok) && !isOther(tok)) signatures.add(tok);
+  // Lärarsignaturer står på plats 1 i klass-, sal- och kursscheman.
+  const teachersIn = (texts) => ((texts || [])[1] || '').split(/[,\s]+/)
+    .filter((tok) => tok && SIG.test(tok) && !isOther(tok));
+
+  // ---- 1. Lärare ----
+  let staff = [], withoutSignature = [], staffSource = 'webbplats';
+  try {
+    ({ teachers: staff, withoutSignature } = await loadStaff());
+    if (staff.length < 20) throw new Error(`bara ${staff.length} lärare hittades`);
+    console.log(`Lärare från webbplatsen: ${staff.length} st (${withoutSignature.length} utan signatur)`);
+  } catch (err) {
+    // Reserv: samla in signaturerna ur klass-, sal- och kursscheman. Det tar en halv
+    // minut per vecka, så bara de två första veckorna med lektioner och sedan var
+    // sjätte vecka gås igenom.
+    console.warn(`  ! Kunde inte läsa lärarlistan på webbplatsen (${err.message}); samlar in signaturer från Skola24`);
+    staffSource = 'skola24';
+    staff = [];
+    const found = new Set();
+    const sources = [
+      ...sel.classes.map((c) => ({ type: 'class', id: c.groupGuid, name: c.groupName })),
+      ...roomList.map((r) => ({ type: 'room', id: r.id, name: r.name })),
+      ...sel.courses.map((c) => ({ type: 'course', id: c.eid, name: c.id })),
+    ];
+    let harvested = 0, lastHarvest = -Infinity;
+    for (const [i, wk] of weeks.entries()) {
+      if (harvested >= 2 && i - lastHarvest < 6) continue;
+      let lessons = 0;
+      await pool(sources, CONCURRENCY, async (src) => {
+        try {
+          for (const l of (await render(wk, src.type, src.id)).lessonInfo || []) {
+            lessons++;
+            teachersIn(l.texts).forEach((t) => found.add(t));
           }
+        } catch (e) {
+          console.warn(`  ! ${src.type} ${src.name}: ${e.message}`);
         }
-      } catch (err) {
-        failed++;
-        console.warn(`  ! ${src.type} ${src.name}: ${err.message}`);
-      }
-    });
-    if (failed > sources.length * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${sources.length})`);
-    if (lessons > 0) {
-      harvested++;
-      lastHarvest = i;
+      });
+      if (lessons > 0) { harvested++; lastHarvest = i; }
+      console.log(`Signaturer från ${wk.id}: ${found.size} st`);
     }
-    console.log(`Signaturer från ${wk.id}: ${signatures.size} st (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+    staff = [...found].sort().map((sig) => ({ sig, name: '' }));
   }
-  if (signatures.size === 0) throw new Error('Hittade inga lärarsignaturer');
+  if (staff.length === 0) throw new Error('Hittade inga lärare');
+  const signatures = staff.map((t) => t.sig);
 
   // Skola24:s webbklient krypterar signaturen innan den skickas; gör likadant.
   const encrypted = new Map();
-  await pool([...signatures], CONCURRENCY, async (sig) => {
+  await pool(signatures, CONCURRENCY, async (sig) => {
     encrypted.set(sig, (await post('/encrypt/signature', { signature: sig })).signature);
   });
 
-  // ---- 2. Hämta varje lärares eget schema, vecka för vecka ----
-  const classify = (texts) => {
-    const c = [], g = [], r = [];
-    for (const raw of texts || []) {
-      const text = (raw || '').trim();
-      if (!text) continue;
-      const toks = text.split(/[,\s]+/).filter(Boolean);
-      if (toks.every((x) => rooms.has(x))) r.push(text);
-      else if (text.includes('/') || toks.every((x) => classes.has(x))) g.push(text);
-      else c.push(text);
-    }
-    return { c: c.join(', '), g: g.join(', '), r: r.join(', ') };
-  };
-
+  // ---- Ämnen ----
   let subjectOf = () => null;
   try {
     subjectOf = await loadSubjectLookup();
@@ -221,15 +216,30 @@ async function main() {
     return null;
   };
 
+  const classify = (texts) => {
+    const c = [], g = [], r = [];
+    for (const raw of texts || []) {
+      const text = (raw || '').trim();
+      if (!text) continue;
+      const toks = text.split(/[,\s]+/).filter(Boolean);
+      if (toks.every((x) => rooms.has(x))) r.push(text);
+      else if (text.includes('/') || toks.every((x) => classes.has(x))) g.push(text);
+      else c.push(text);
+    }
+    return { c: c.join(', '), g: g.join(', '), r: r.join(', ') };
+  };
+
   await mkdir(OUT_DIR, { recursive: true });
   const written = [];
-  const allTeachers = new Set();
+  const failures = { teacher: 0, room: 0 };
 
   for (const wk of weeks) {
     const t0 = Date.now();
     let failed = 0;
+
+    // ---- 2. Lärarnas scheman ----
     const teachers = {};
-    await pool([...signatures], CONCURRENCY, async (sig) => {
+    await pool(signatures, CONCURRENCY, async (sig) => {
       let data;
       try {
         data = await render(wk, 'signature', encrypted.get(sig));
@@ -260,37 +270,71 @@ async function main() {
       l.sort((a, b) => a.d - b.d || a.s.localeCompare(b.s));
       teachers[sig] = { w, l };
     });
-    if (failed > signatures.size * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${signatures.size}) för ${wk.id}`);
+    if (failed > signatures.length * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${signatures.length}) för lärare ${wk.id}`);
+    failures.teacher += failed;
 
-    const sorted = Object.fromEntries(Object.keys(teachers).sort().map((k) => [k, teachers[k]]));
-    Object.keys(sorted).forEach((k) => allTeachers.add(k));
-    const withWork = Object.values(sorted).filter((t) => t.w.length).length;
-    const lessons = Object.values(sorted).reduce((n, t) => n + t.l.length, 0);
-    await writeFile(
-      join(OUT_DIR, `${wk.id}.json`),
-      JSON.stringify({ week: wk.week, year: wk.year, monday: wk.monday, teachers: sorted }),
-    );
-    written.push({ id: wk.id, week: wk.week, year: wk.year, monday: wk.monday, teachers: Object.keys(sorted).length, withWorktime: withWork });
-    console.log(`${wk.id}: ${Object.keys(sorted).length} lärare, ${withWork} med arbetstid, ${lessons} lektioner (${((Date.now() - t0) / 1000).toFixed(0)} s, ${failed} fel)`);
+    // ---- 3. Salarnas scheman ----
+    let roomFailed = 0;
+    const roomData = {};
+    await pool(roomList, CONCURRENCY, async (room) => {
+      let data;
+      try {
+        data = await render(wk, 'room', room.id);
+      } catch (err) {
+        roomFailed++;
+        console.warn(`  ! sal ${room.name}: ${err.message}`);
+        return;
+      }
+      const l = (data.lessonInfo || []).map((li) => {
+        const t = teachersIn(li.texts);
+        const rest = (li.texts || []).map((x, i) => (i === 1 && t.length ? '' : x));
+        const { c, g } = classify(rest);
+        return { d: li.dayOfWeekNumber, s: li.timeStart.slice(0, 5), e: li.timeEnd.slice(0, 5), c, g, t };
+      });
+      if (!l.length) return;
+      l.sort((a, b) => a.d - b.d || a.s.localeCompare(b.s));
+      roomData[room.name] = l;
+    });
+    if (roomFailed > roomList.length * 0.1) throw new Error(`För många misslyckade anrop (${roomFailed}/${roomList.length}) för salar ${wk.id}`);
+    failures.room += roomFailed;
+
+    const sortObj = (o) => Object.fromEntries(Object.keys(o).sort((a, b) => a.localeCompare(b, 'sv', { numeric: true })).map((k) => [k, o[k]]));
+    await writeFile(join(OUT_DIR, `${wk.id}.json`),
+      JSON.stringify({ week: wk.week, year: wk.year, monday: wk.monday, teachers: sortObj(teachers) }));
+    await writeFile(join(OUT_DIR, `salar-${wk.id}.json`),
+      JSON.stringify({ week: wk.week, year: wk.year, monday: wk.monday, rooms: sortObj(roomData) }));
+
+    const withWork = Object.values(teachers).filter((t) => t.w.length).length;
+    const lessons = Object.values(teachers).reduce((n, t) => n + t.l.length, 0);
+    const bookings = Object.values(roomData).reduce((n, l) => n + l.length, 0);
+    written.push({ id: wk.id, week: wk.week, year: wk.year, monday: wk.monday, teachers: Object.keys(teachers).length, withWorktime: withWork, rooms: Object.keys(roomData).length });
+    console.log(`${wk.id}: ${Object.keys(teachers).length} lärare (${withWork} med arbetstid, ${lessons} lektioner), `
+      + `${Object.keys(roomData).length} salar (${bookings} bokningar) – ${((Date.now() - t0) / 1000).toFixed(0)} s, ${failed + roomFailed} fel`);
   }
 
   // Ta bort veckor som inte längre hämtas (äldre än innevarande vecka).
-  const keep = new Set(written.map((w) => `${w.id}.json`));
+  const keep = new Set(written.flatMap((w) => [`${w.id}.json`, `salar-${w.id}.json`]));
   for (const f of await readdir(OUT_DIR)) {
-    if (/^\d{4}-W\d{2}\.json$/.test(f) && !keep.has(f)) await unlink(join(OUT_DIR, f));
+    if (/^(salar-)?\d{4}-W\d{2}\.json$/.test(f) && !keep.has(f)) await unlink(join(OUT_DIR, f));
   }
 
   await writeFile(
     join(OUT_DIR, 'index.json'),
     JSON.stringify({
       school: unit.unitId, host: HOST, updated: new Date().toISOString(),
-      weeks: written, teachers: [...new Set([...signatures, ...allTeachers])].sort(),
+      staffSource, staffUrl: staffSource === 'webbplats' ? STAFF_URL : null,
+      weeks: written,
+      teachers: signatures,
+      names: Object.fromEntries(staff.filter((t) => t.name).map((t) => [t.sig, t.name])),
+      withoutSignature,
       // Ämnen per lärare, flest lektioner först.
       subjects: Object.fromEntries([...subjectCount.keys()].sort().map((sig) => [
         sig, [...subjectCount.get(sig)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv')).map(([n]) => n),
       ])),
+      rooms: roomList.map((r) => r.name),
     }, null, 2),
   );
+  console.log(`Klart. ${failures.teacher + failures.room} misslyckade anrop totalt.`);
 }
 
 main().catch((err) => {

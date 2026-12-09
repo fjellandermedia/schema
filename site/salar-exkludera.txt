@@ -1,0 +1,4 @@
+# Salar som inte visas på salsidan, för alla. En sal per rad, skriven exakt som i Skola24.
+# Rader som börjar med # är kommentarer. Var och en kan dessutom lägga till eller ta bort
+# salar för sig själv under Inställningar på salsidan.
+-

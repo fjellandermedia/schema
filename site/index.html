@@ -8,6 +8,7 @@
 </head>
 <body>
   <header>
+    <nav><a href="index.html" aria-current="page">Lärare</a><a href="salar.html">Salar</a></nav>
     <h1>Lektionsfria lärare</h1>
     <p id="meta" class="muted">Laddar schemadata…</p>
   </header>
@@ -48,9 +49,9 @@
             som lektionsfria.</p>
         </fieldset>
         <fieldset class="wide">
-          <legend>Namn på lärare</legend>
-          <p class="muted small">Skola24 visar bara signaturer. Skriv en lärare per rad, t.ex.
-            <code>Hgi Hanna Gidlund</code>. Sparas bara i din webbläsare.</p>
+          <legend>Egna namn</legend>
+          <p class="muted small"><span id="staffInfo"></span> Här kan du lägga till eller ändra namn,
+            en lärare per rad, t.ex. <code>Hgi Ingela Hägg</code>. Sparas bara i din webbläsare.</p>
           <textarea id="names" rows="6" spellcheck="false"></textarea>
         </fieldset>
       </div>
@@ -62,10 +63,11 @@
 
   <footer class="muted small">
     Lektioner, möten och arbetstider kommer från lärarnas scheman i Skola24 (grå fält = arbetstid).
-    Lärare som inte har någon lektion i klass-, sal- eller kursscheman hittas inte.
+    Bara lärare som finns på skolans webbplats visas.
   </footer>
 
   <div id="tooltip" role="tooltip" hidden></div>
+  <script src="common.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
