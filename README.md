@@ -32,7 +32,8 @@ För den valda tiden hamnar varje lärare i en av grupperna:
 Ungefär två tredjedelar av lärarna har arbetstid inlagd i Skola24. För de övriga används
 en standardarbetstid som ställs in under **Inställningar** (förvalt 08:00–16:30).
 
-APL räknas som upptagen tid, precis som lektioner och möten.
+APL räknas som upptagen tid, precis som lektioner och möten. Det går att stänga av under
+**Inställningar**.
 
 Skola24 visar bara lärarnas signaturer. Under **Inställningar** kan man skriva in namn
 (`Hgi Hanna Gidlund`, en per rad). Namnen sparas bara i den egna webbläsaren.

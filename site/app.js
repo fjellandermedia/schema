@@ -6,7 +6,7 @@ const STORE = 'lediga-larare-v1';
 const state = {
   index: null,
   weeks: new Map(), // id -> Promise<weekdata>
-  settings: { workFrom: '08:00', workTo: '16:30', names: '' },
+  settings: { workFrom: '08:00', workTo: '16:30', aplBusy: true, names: '' },
 };
 
 // ---------- Hjälpfunktioner ----------
@@ -36,6 +36,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 
 const DAYS = ['', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag'];
 
+function isApl(lesson) {
+  return /^APL/i.test(lesson.c) || /\/APL/i.test(lesson.g);
+}
+
 function parseNames(text) {
   const map = new Map();
   for (const line of text.split('\n')) {
@@ -49,10 +53,14 @@ function parseNames(text) {
 
 function loadSettings() {
   try {
-    Object.assign(state.settings, JSON.parse(localStorage.getItem(STORE) || '{}'));
+    const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
+    // Före version 2 var APL avstängt som standard; använd inte det gamla sparade värdet.
+    if (saved.settingsVersion !== 2) delete saved.aplBusy;
+    Object.assign(state.settings, saved);
   } catch { /* ignorera trasig lagring */ }
   $('workFrom').value = state.settings.workFrom;
   $('workTo').value = state.settings.workTo;
+  $('aplBusy').checked = state.settings.aplBusy;
   $('names').value = state.settings.names;
 }
 
@@ -60,6 +68,8 @@ function saveSettings() {
   state.settings = {
     workFrom: $('workFrom').value || '08:00',
     workTo: $('workTo').value || '16:30',
+    aplBusy: $('aplBusy').checked,
+    settingsVersion: 2,
     names: $('names').value,
   };
   localStorage.setItem(STORE, JSON.stringify(state.settings));
@@ -125,7 +135,7 @@ function mergeBlocks(blocks) {
 }
 
 function classify(week, day, qFrom, qTo) {
-  const { workFrom, workTo } = state.settings;
+  const { workFrom, workTo, aplBusy } = state.settings;
   const wFrom = toMin(workFrom), wTo = toMin(workTo);
   const sigs = new Set([...(state.index.teachers || []), ...Object.keys(week.teachers)]);
 
@@ -133,20 +143,21 @@ function classify(week, day, qFrom, qTo) {
   for (const sig of sigs) {
     const t = week.teachers[sig] || { w: [], l: [] };
     const lessons = t.l.filter((l) => l.d === day)
-      .map((l) => ({ ...l, sm: toMin(l.s), em: toMin(l.e) }));
+      .map((l) => ({ ...l, sm: toMin(l.s), em: toMin(l.e), apl: isApl(l) }));
     const work = mergeBlocks(t.w.filter((w) => w[0] === day).map(([, s, e]) => ({ s, e, sm: toMin(s), em: toMin(e) })));
     const hasWorktime = t.w.length > 0;
+    const busy = lessons.filter((l) => aplBusy || !l.apl);
     const entry = { sig, lessons, work, hasWorktime };
 
-    const now = lessons.filter((l) => l.sm < qTo && l.em > qFrom);
+    const now = busy.filter((l) => l.sm < qTo && l.em > qFrom);
     if (now.length) {
       entry.now = now;
       groups.busy.push(entry);
       continue;
     }
 
-    const before = lessons.filter((l) => l.em <= qFrom).reduce((a, l) => (!a || l.em > a.em ? l : a), null);
-    const after = lessons.filter((l) => l.sm >= qTo).reduce((a, l) => (!a || l.sm < a.sm ? l : a), null);
+    const before = busy.filter((l) => l.em <= qFrom).reduce((a, l) => (!a || l.em > a.em ? l : a), null);
+    const after = busy.filter((l) => l.sm >= qTo).reduce((a, l) => (!a || l.sm < a.sm ? l : a), null);
     entry.before = before;
     entry.after = after;
 
@@ -167,12 +178,13 @@ function classify(week, day, qFrom, qTo) {
     }
 
     // Ingen arbetstid i Skola24: uppskatta utifrån lektionerna och standardarbetstiden.
-    if (!lessons.length) {
+    if (!busy.length) {
+      entry.onlyApl = lessons.length > 0;
       groups.unknown.push(entry);
       continue;
     }
-    const dayStart = Math.min(wFrom, lessons[0].sm);
-    const dayEnd = Math.max(wTo, Math.max(...lessons.map((l) => l.em)));
+    const dayStart = Math.min(wFrom, busy[0].sm);
+    const dayEnd = Math.max(wTo, Math.max(...busy.map((l) => l.em)));
     if ((before && after) || (qFrom >= dayStart && qTo <= dayEnd)) {
       entry.freeFrom = before ? before.em : dayStart;
       entry.freeTo = after ? after.sm : dayEnd;
@@ -200,8 +212,9 @@ function timeline(entry, qFrom, qTo, range) {
   }
   html += `<div class="tl-q" style="${pos(qFrom, qTo)}"></div>`;
   for (const l of entry.lessons) {
-    const tip = `${l.s}–${l.e} ${lessonLabel(l)}`;
-    html += `<div class="tl-l" data-tip="${esc(tip)}" style="${pos(l.sm, l.em)}"></div>`;
+    const cls = l.apl && !state.settings.aplBusy ? 'tl-l apl' : 'tl-l';
+    const tip = `${l.s}–${l.e} ${lessonLabel(l)}${l.apl ? ' (APL)' : ''}`;
+    html += `<div class="${cls}" data-tip="${esc(tip)}" style="${pos(l.sm, l.em)}"></div>`;
   }
   return html + '</div>';
 }
@@ -231,7 +244,7 @@ function detailText(entry, kind) {
     case 'off':
       return entry.hasWorktime ? `Inte i tjänst · ${workText()}` : 'Tiden ligger utanför standardarbetstiden';
     case 'unknown':
-      return 'Inga lektioner denna dag';
+      return entry.onlyApl ? 'Bara APL denna dag' : 'Inga lektioner denna dag';
   }
   return '';
 }
@@ -350,7 +363,7 @@ async function main() {
 
   for (const id of ['date', 'from', 'to']) $(id).addEventListener('change', render);
   $('filter').addEventListener('input', render);
-  for (const id of ['workFrom', 'workTo']) {
+  for (const id of ['workFrom', 'workTo', 'aplBusy']) {
     $(id).addEventListener('change', () => { saveSettings(); render(); });
   }
   $('names').addEventListener('input', () => { saveSettings(); render(); });

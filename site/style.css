@@ -163,7 +163,9 @@ fieldset p { margin: 0 0 8px; }
 .tl-w { position: absolute; top: 0; bottom: 0; background: var(--work); }
 .tl-q { position: absolute; top: 0; bottom: 0; background: var(--query); border-left: 2px solid var(--accent); border-right: 2px solid var(--accent); }
 .tl-l { position: absolute; top: 2px; bottom: 2px; background: var(--lesson); border-radius: 3px; opacity: 0.85; }
+.tl-l.apl { background: repeating-linear-gradient(45deg, var(--lesson) 0 4px, transparent 4px 8px); opacity: 0.6; }
 .group.busy .tl-l { background: var(--busy); }
+.group.busy .tl-l.apl { background: repeating-linear-gradient(45deg, var(--busy) 0 4px, transparent 4px 8px); }
 
 #tooltip {
   position: fixed;
