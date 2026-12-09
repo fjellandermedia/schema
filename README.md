@@ -11,10 +11,15 @@ lektionsfria då, med schemadata från Skola24.
      klass-, sal- och kursscheman.
   2. Sedan hämtas varje lärares eget schema med signaturen. Där finns alla lektioner och
      möten (t.ex. "Gemensam tid") och lärarens **arbetstid**, alltså de grå fälten i Skola24.
+  3. Lärarnas **ämnen** räknas fram ur kurskoderna, t.ex. MATE1A00X → Matematik, med
+     Skolverkets öppna API för ämnes- och kursplaner. Ämnena står i parentes efter signaturen,
+     de som läraren har flest lektioner i först. Skolans egna koder som inte finns hos
+     Skolverket visas som program eller skolform, t.ex. "PGÄ FT" eller "AGY".
 - `site/` är en statisk sida (HTML/CSS/JS, inget byggsteg) som läser JSON-filerna.
-- En GitHub Action (`.github/workflows/pages.yml`) hämtar innevarande vecka och fyra veckor
-  framåt varje natt och vid varje push till `main`, och publicerar sidan på GitHub Pages.
-  Den kan också köras för hand under fliken **Actions** (där kan man välja fler veckor).
+- En GitHub Action (`.github/workflows/pages.yml`) hämtar schemat från innevarande vecka
+  till slutet av läsåret varje natt och vid varje push till `main`, och publicerar sidan på
+  GitHub Pages. Det tar omkring fem minuter. Den kan också köras för hand under fliken
+  **Actions**.
 
 ## Hur lärarna delas in
 
@@ -42,15 +47,16 @@ Skola24 visar bara lärarnas signaturer. Under **Inställningar** kan man skriva
 
 - En lärare som inte står på någon lektion i klass-, sal- eller kursschemana under de två
   första veckorna med lektioner hittas inte.
-- Bara de veckor som hämtats kan visas (normalt innevarande + 4 veckor framåt).
+- Bara innevarande läsår kan visas. Skola24 publicerar nästa läsår först när det närmar sig,
+  och då kommer det med automatiskt.
 
 ## Köra lokalt
 
 Kräver Node.js 20 eller senare och Python 3 (för en enkel webbserver).
 
 ```bash
-node scripts/fetch.mjs        # hämtar innevarande vecka + 4 veckor framåt
-node scripts/fetch.mjs 8      # eller fler veckor framåt
+node scripts/fetch.mjs        # hämtar resten av läsåret
+node scripts/fetch.mjs 2      # eller bara innevarande vecka + 2 veckor framåt
 python3 -m http.server 8000 --directory site
 ```
 

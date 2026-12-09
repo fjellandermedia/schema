@@ -6,17 +6,21 @@
 //    sal- och kursscheman (lärarnas signaturer står på varje lektion där).
 // 2. Varje lärares eget schema hämtas sedan med signaturen. Det innehåller alla
 //    lektioner och möten, och arbetstiden som egna block ("WorktimeLesson").
+// 3. Lärarnas ämnen räknas fram ur kurskoderna med hjälp av Skolverkets API.
 //
 // Användning:  node scripts/fetch.mjs [antal veckor framåt]
+// Utan antal hämtas resten av läsåret.
 // Miljövariabler (valfria): SKOLA24_HOST, SKOLA24_UNIT, WEEKS_AHEAD, CONCURRENCY
 
 import { mkdir, writeFile, readdir, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadSubjectLookup } from './subjects.mjs';
 
 const HOST = process.env.SKOLA24_HOST || 'varnamo.skola24.se';
 const UNIT_NAME = process.env.SKOLA24_UNIT || 'Finnvedens gymnasium';
-const WEEKS_AHEAD = Number(process.argv[2] ?? process.env.WEEKS_AHEAD ?? 4);
+const WEEKS_ARG = String(process.argv[2] || process.env.WEEKS_AHEAD || '').trim();
+const WEEKS_AHEAD = /^\d+$/.test(WEEKS_ARG) ? Number(WEEKS_ARG) : null; // null = resten av läsåret
 const CONCURRENCY = Number(process.env.CONCURRENCY || 6);
 const API = 'https://web.skola24.se/api';
 // Publik nyckel som Skola24:s egen webbklient skickar med i varje anrop.
@@ -120,13 +124,20 @@ async function main() {
   };
 
   const now = new Date();
+  const findYear = (date) => years.find((y) => y.from.slice(0, 10) <= date && date <= y.to.slice(0, 10));
+  const today = now.toISOString().slice(0, 10);
+  // Utan angivet antal veckor: hämta till och med sista veckan i det läsår som pågår
+  // (Skola24 publicerar inte nästa läsår förrän det närmar sig).
+  const lastDay = (findYear(today) || years[years.length - 1]).to.slice(0, 10);
   const weeks = [];
-  for (let i = 0; i <= WEEKS_AHEAD; i++) {
+  for (let i = 0; WEEKS_AHEAD === null ? i < 60 : i <= WEEKS_AHEAD; i++) {
     const wk = isoWeek(new Date(now.getTime() + i * 7 * 86400000));
     const monday = mondayOf(wk.year, wk.week);
-    const schoolYear = years.find((y) => y.from.slice(0, 10) <= monday && monday <= y.to.slice(0, 10)) || years[0];
+    if (WEEKS_AHEAD === null && i > 0 && monday > lastDay) break;
+    const schoolYear = findYear(monday) || years[0];
     weeks.push({ ...wk, id: weekId(wk), monday, schoolYear: schoolYear.guid });
   }
+  console.log(`Hämtar ${weeks.length} veckor: ${weeks[0].id} – ${weeks[weeks.length - 1].id}`);
 
   const render = async (wk, type, selection) => {
     const data = await post('/render/timetable', {
@@ -141,14 +152,15 @@ async function main() {
 
   // ---- 1. Samla in lärarsignaturer ur klass-, sal- och kursscheman ----
   // Signaturen står på plats 1 i alla tre schematyperna. Behåll det som ser ut som
-  // en signatur och inte är en sal, klass, kurs eller grupp. Två veckor med lektioner
-  // räcker för att få med i stort sett alla lärare.
+  // en signatur och inte är en sal, klass, kurs eller grupp. Det tar en halv minut per
+  // vecka, så alla veckor gås inte igenom: de två första veckorna med lektioner och sedan
+  // var sjätte vecka (för att få med lärare som bara undervisar senare under läsåret).
   const SIG = /^[A-ZÅÄÖ][A-Za-zÅÄÖåäöéü]{1,3}$/;
   const isOther = (tok) => rooms.has(tok) || classes.has(tok) || courses.has(tok) || tok.includes('/');
   const signatures = new Set();
-  let harvested = 0;
-  for (const wk of weeks) {
-    if (harvested >= 2) break;
+  let harvested = 0, lastHarvest = -Infinity;
+  for (const [i, wk] of weeks.entries()) {
+    if (harvested >= 2 && i - lastHarvest < 6) continue;
     const t0 = Date.now();
     let failed = 0, lessons = 0;
     await pool(sources, CONCURRENCY, async (src) => {
@@ -166,7 +178,10 @@ async function main() {
       }
     });
     if (failed > sources.length * 0.1) throw new Error(`För många misslyckade anrop (${failed}/${sources.length})`);
-    if (lessons > 0) harvested++;
+    if (lessons > 0) {
+      harvested++;
+      lastHarvest = i;
+    }
     console.log(`Signaturer från ${wk.id}: ${signatures.size} st (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   }
   if (signatures.size === 0) throw new Error('Hittade inga lärarsignaturer');
@@ -189,6 +204,21 @@ async function main() {
       else c.push(text);
     }
     return { c: c.join(', '), g: g.join(', '), r: r.join(', ') };
+  };
+
+  let subjectOf = () => null;
+  try {
+    subjectOf = await loadSubjectLookup();
+  } catch (err) {
+    console.warn(`  ! Kunde inte hämta ämnen från Skolverket: ${err.message}`);
+  }
+  const subjectCount = new Map(); // signatur -> Map(ämne -> antal lektioner)
+  // Skolans egna koder som inte finns hos Skolverket: visa program eller skolform i stället.
+  const localLabel = ({ c, g }) => {
+    const program = (g.split(/[,/]/)[0] || '').trim().replace(/\d.*$/, '');
+    if (/^PGÄ/.test(c) && program) return `PGÄ ${program}`; // programgemensamma ämnen
+    if (program === 'AGY') return 'AGY';
+    return null;
   };
 
   await mkdir(OUT_DIR, { recursive: true });
@@ -217,6 +247,13 @@ async function main() {
         const d = li.dayOfWeekNumber, s = li.timeStart.slice(0, 5), e = li.timeEnd.slice(0, 5);
         if (worktimeGuids.has(li.guidId)) w.push([d, s, e]);
         else l.push({ d, s, e, ...classify(li.texts) });
+      }
+      for (const lesson of l) {
+        const subject = subjectOf(lesson.c) || localLabel(lesson);
+        if (!subject) continue;
+        if (!subjectCount.has(sig)) subjectCount.set(sig, new Map());
+        const m = subjectCount.get(sig);
+        m.set(subject, (m.get(subject) || 0) + 1);
       }
       if (!w.length && !l.length) return;
       w.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
@@ -248,6 +285,10 @@ async function main() {
     JSON.stringify({
       school: unit.unitId, host: HOST, updated: new Date().toISOString(),
       weeks: written, teachers: [...new Set([...signatures, ...allTeachers])].sort(),
+      // Ämnen per lärare, flest lektioner först.
+      subjects: Object.fromEntries([...subjectCount.keys()].sort().map((sig) => [
+        sig, [...subjectCount.get(sig)].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'sv')).map(([n]) => n),
+      ])),
     }, null, 2),
   );
 }

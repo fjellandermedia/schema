@@ -9,8 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       weeks_ahead:
-        description: 'Antal veckor framåt att hämta'
-        default: '4'
+        description: 'Antal veckor framåt att hämta (tomt = resten av läsåret)'
+        default: ''
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 22
       - name: Hämta schema från Skola24
-        run: node scripts/fetch.mjs "${{ github.event.inputs.weeks_ahead || '4' }}"
+        run: node scripts/fetch.mjs "${{ github.event.inputs.weeks_ahead }}"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

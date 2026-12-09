@@ -107,8 +107,12 @@ async function loadIndex() {
   if (!res.ok) throw new Error('Kunde inte läsa data/index.json');
   state.index = await res.json();
   const upd = new Date(state.index.updated);
-  const weeks = state.index.weeks.map((w) => w.week);
-  $('meta').textContent = `${state.index.school} · schema från Skola24 för vecka ${weeks[0]}–${weeks[weeks.length - 1]} · uppdaterat ${upd.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}`;
+  const ws = state.index.weeks;
+  const first = ws[0], last = ws[ws.length - 1];
+  const range = first.year === last.year
+    ? `vecka ${first.week}–${last.week} ${last.year}`
+    : `vecka ${first.week} ${first.year} – vecka ${last.week} ${last.year}`;
+  $('meta').textContent = `${state.index.school} · schema från Skola24 för ${range} · uppdaterat ${upd.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}`;
 }
 
 function loadWeek(id) {
@@ -287,7 +291,9 @@ async function render() {
   const groups = classify(week, wk.dow, qFrom, qTo);
   const names = parseNames(state.settings.names);
   const filter = $('filter').value.trim().toLowerCase();
-  const matches = (sig) => !filter || sig.toLowerCase().includes(filter) || (names.get(sig) || '').toLowerCase().includes(filter);
+  const subjects = state.index.subjects || {};
+  const matches = (sig) => !filter || [sig, names.get(sig) || '', ...(subjects[sig] || [])]
+    .some((x) => x.toLowerCase().includes(filter));
 
   let lo = 480, hi = 990, any = false;
   for (const t of Object.values(week.teachers)) {
@@ -320,7 +326,7 @@ async function render() {
       ${list.length ? scale : ''}
       <ul class="teachers">${list.map((e) => `
         <li>
-          <div class="who"><span class="sig">${esc(e.sig)}</span>${names.has(e.sig) ? `<span class="name">${esc(names.get(e.sig))}</span>` : ''}</div>
+          <div class="who"><span class="sig">${esc(e.sig)}</span>${subjects[e.sig] ? ` <span class="subjects">(${esc(subjects[e.sig].join(', '))})</span>` : ''}${names.has(e.sig) ? `<span class="name">${esc(names.get(e.sig))}</span>` : ''}</div>
           ${timeline(e, qFrom, qTo, [lo, hi])}
           <div class="detail small">${detailText(e, g.key)}</div>
         </li>`).join('')}

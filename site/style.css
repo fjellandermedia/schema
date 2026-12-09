@@ -135,7 +135,7 @@ fieldset p { margin: 0 0 8px; }
 .teachers { list-style: none; margin: 4px 0 0; padding: 0; }
 .teachers li {
   display: grid;
-  grid-template-columns: 170px 1fr;
+  grid-template-columns: 230px 1fr;
   gap: 2px 14px;
   align-items: center;
   padding: 8px 0;
@@ -144,12 +144,13 @@ fieldset p { margin: 0 0 8px; }
 .teachers li:first-child { border-top: none; }
 .who { grid-row: span 2; }
 .sig { font-weight: 700; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.subjects { font-size: 0.8rem; color: var(--muted); }
 .name { display: block; font-size: 0.85rem; color: var(--muted); }
 .detail { color: var(--muted); }
 .detail strong { color: var(--text); }
 .room { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-.scale, .tl { position: relative; margin-left: 184px; }
+.scale, .tl { position: relative; margin-left: 244px; }
 .scale { height: 18px; margin-top: 8px; font-size: 0.75rem; color: var(--muted); }
 .scale span { position: absolute; transform: translateX(-50%); }
 .tl {
